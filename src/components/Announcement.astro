@@ -48,6 +48,7 @@ const reelDuration = `${reel.length * 5}s`;
   class="announcement"
   data-announcement
   data-announcement-id={announcement.id}
+  data-announcement-visits={announcement.popUpVisits ?? 3}
   aria-labelledby="announcement-title"
 >
   <button
@@ -100,12 +101,7 @@ const reelDuration = `${reel.length * 5}s`;
                             repeat ? undefined : `View photo: ${photo.alt}`
                           }
                         >
-                          <img
-                            src={photo.src}
-                            alt=""
-                            loading="lazy"
-                            decoding="async"
-                          />
+                          <img data-src={photo.src} alt="" decoding="async" />
                         </button>
                       </li>
                     );
@@ -132,19 +128,39 @@ const reelDuration = `${reel.length * 5}s`;
   (() => {
     const dialog = document.querySelector("[data-announcement]");
     if (!dialog) return;
-    // Storage can be missing or throw (private windows, blocked site data).
-    // Then the announcement simply opens on every visit.
-    const key = "announcement-seen:" + dialog.dataset.announcementId;
-    let seen = false;
+    // It pops up on a guest's first few visits (popUpVisits, 3 by default),
+    // on the first page of each, whether or not they closed it last time.
+    // A visit is a browser tab's session: sessionStorage marks the visit as
+    // counted, so clicking through to other pages doesn't open it again,
+    // while localStorage keeps the running count between visits.
+    const id = dialog.dataset.announcementId;
+    const limit = Number(dialog.dataset.announcementVisits);
+    const visitKey = "announcement-visit:" + id;
+    const countKey = "announcement-visits:" + id;
+    let open = false;
     try {
-      seen = localStorage.getItem(key) === "1";
-    } catch {}
-    dialog.addEventListener("close", () => {
-      try {
-        localStorage.setItem(key, "1");
-      } catch {}
-    });
-    if (seen) return;
+      if (!sessionStorage.getItem(visitKey)) {
+        sessionStorage.setItem(visitKey, "1");
+        const visits = Number(localStorage.getItem(countKey) ?? 0) + 1;
+        localStorage.setItem(countKey, String(visits));
+        open = visits <= limit;
+      }
+    } catch {
+      // No storage (blocked site data): nothing can be counted, so it opens
+      // on every page rather than risk never being seen.
+      open = true;
+    }
+    if (!open) return;
+    // The strip's photos load only once it opens, so a guest past their
+    // pop-up visits never downloads them unless they ask. Then all at once,
+    // rather than loading="lazy": lazy loading leaves it to each browser to
+    // judge when a frame drifting by on a transform has come into view, and
+    // a quick wind through the reel would show blank frames. Repeats of a
+    // photo share its URL, so this is one download per photo.
+    for (const img of dialog.querySelectorAll("img[data-src]")) {
+      img.src = img.dataset.src;
+      img.removeAttribute("data-src");
+    }
     // Arriving, it is simply there; the fade is for reopening from the banner.
     dialog.setAttribute("data-instant", "");
     dialog.showModal();
@@ -158,6 +174,7 @@ const reelDuration = `${reel.length * 5}s`;
   photos.length > 0 && (
     <dialog
       class="photo-viewer"
+      autofocus
       data-photo-viewer
       aria-label="Photo"
       data-photos={JSON.stringify(photos)}
@@ -217,7 +234,16 @@ const reelDuration = `${reel.length * 5}s`;
     for (const button of document.querySelectorAll(
       "[data-announcement-open]",
     )) {
-      button.addEventListener("click", () => dialog.showModal());
+      button.addEventListener("click", () => {
+        // As on arrival (see the inline script): load the strip on opening.
+        for (const img of dialog.querySelectorAll<HTMLImageElement>(
+          "img[data-src]",
+        )) {
+          img.src = img.dataset.src!;
+          img.removeAttribute("data-src");
+        }
+        dialog.showModal();
+      });
     }
     for (const button of dialog.querySelectorAll("[data-announcement-close]")) {
       button.addEventListener("click", () => dialog.close());
@@ -269,9 +295,9 @@ const reelDuration = `${reel.length * 5}s`;
     // snapshot into the large photo's box. Only one element may carry the
     // name at a time, so it moves from one to the other inside the update.
     const FLIGHT = "announcement-photo";
-    const canFly = () =>
-      "startViewTransition" in document &&
-      !matchMedia("(prefers-reduced-motion: reduce)").matches;
+    // Every browser with view transitions flies, Reduce Motion or not: the
+    // couple chose to animate for everyone (iOS users often have it on).
+    const canFly = () => "startViewTransition" in document;
 
     const fly = async (
       from: HTMLElement,
@@ -310,8 +336,7 @@ const reelDuration = `${reel.length * 5}s`;
     // so the reel still loops forever and carries on drifting afterwards.
     const track = film.querySelector<HTMLElement>(".film-track")!;
     const wind = (pixels: number) => {
-      // Absent when the drift is off for reduced motion; the strip scrolls
-      // natively then.
+      // Absent only before the strip has laid out.
       const reel = track.getAnimations()[0];
       const duration = Number(reel?.effect?.getTiming().duration);
       if (!reel || !duration) return false;
@@ -437,11 +462,6 @@ const reelDuration = `${reel.length * 5}s`;
     let sliding = false;
     const step = async (direction: number, from = 0) => {
       if (sliding) return;
-      if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
-        image.style.transform = "";
-        show(current + direction);
-        return;
-      }
       sliding = true;
       const off = -direction; // next photo: the current one leaves leftward
       const out = image.animate(
@@ -852,6 +872,15 @@ const reelDuration = `${reel.length * 5}s`;
   .film-reel::after {
     right: var(--hole-inset);
   }
+  /* A long press on a photo would open iOS's save-image menu mid-drag, and
+     a tap would flash grey; neither suits a strip you handle. */
+  .film-frame,
+  .photo-viewer img {
+    -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
+    user-select: none;
+    -webkit-user-select: none;
+  }
   .film-frame {
     display: block;
     width: 100%;
@@ -938,27 +967,9 @@ const reelDuration = `${reel.length * 5}s`;
     }
   }
 
-  /* No drifting for guests who have asked for less motion: the strip holds
-     still and can be scrolled by hand instead. */
-  @media (prefers-reduced-motion: reduce) {
-    .film {
-      touch-action: auto;
-    }
-    .film-track {
-      animation: none;
-    }
-    .film-strip {
-      overflow: auto;
-    }
-    .film-reel[aria-hidden],
-    .film-reel li[aria-hidden] {
-      display: none;
-    }
-    .announcement,
-    .announcement[open] {
-      transform: none;
-    }
-  }
+  /* Reduce Motion is deliberately not honoured here: the drift, the flight
+     and the slide run for everyone, which is what the couple asked for. Many
+     iPhones have the setting on, and the strip read as broken without it. */
 
   /* 3. The expanded photo ----------------------------------------------- */
 
@@ -973,11 +984,21 @@ const reelDuration = `${reel.length * 5}s`;
   .photo-viewer[open] {
     display: grid;
     place-items: center;
-    /* One-finger drags are swipes (see the script); pinching still zooms. */
+    /* One-finger drags are swipes (see the script). Safari doesn't know
+       pinch-zoom and would drop the whole declaration, leaving iOS free to
+       claim the gesture and cancel the swipe, so it gets none first;
+       browsers that know pinch-zoom take the second line and keep zooming. */
+    touch-action: none;
     touch-action: pinch-zoom;
   }
   .photo-viewer::backdrop {
     background: rgba(12, 7, 4, 0.88);
+  }
+  /* Opening, focus lands on the viewer itself (autofocus) rather than its
+     first button: Safari would ring "previous" after a tap. The arrow keys
+     still work, since the viewer listens for them. */
+  .photo-viewer:focus {
+    outline: none;
   }
   .photo-viewer figure {
     display: flex;

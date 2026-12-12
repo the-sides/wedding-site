@@ -12,8 +12,11 @@ dismiss: Continue to the site
 # The 60px banner above the nav that reopens it.
 banner: Read the announcement
 
-# A browser that has closed the announcement won't open it again by itself.
-# Change this (any new text) to show a revised announcement to everyone once more.
+# How many visits it pops up on by itself, on the first page of each.
+# After that it opens only from the banner.
+popUpVisits: 2
+# Each browser counts its visits against this. Change it (any new text) to
+# start everyone's count again, e.g. for a revised announcement.
 id: 2026-12-draft
 ---
 
