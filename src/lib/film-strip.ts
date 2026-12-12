@@ -9,8 +9,9 @@ import { publicDir } from "astro:config/server";
  * - Order is by filename, numbers compared as numbers, so prefix files with
  *   01-, 02-, ... to choose the order. The prefix is not shown.
  * - The rest of the filename is the photo's caption and alt text:
- *   `03-first-dance.webp` becomes "First dance". Camera names such as
- *   `PXL_20251227_010505912.jpg` say nothing, so those become "Photo 3".
+ *   `03-first-dance.webp` becomes "First dance". Camera and date names such
+ *   as `PXL_20251227_010505912.jpg` or `20261003-162553.webp` say nothing,
+ *   so those get no caption, and "Photo 3" as alt text for screen readers.
  * - Files are served exactly as they are, like `public/keepsakes/`, so export
  *   them web-sized first (a ~1600px webp is plenty). A build warns about any
  *   file over 1.5 MB, and skips formats browsers can't show, such as HEIC.
@@ -19,6 +20,8 @@ import { publicDir } from "astro:config/server";
 export interface FilmStripPhoto {
   src: string;
   alt: string;
+  /** Shown under the expanded photo; only when the filename says something. */
+  caption?: string;
 }
 
 const FOLDER = "film-strip";
@@ -52,11 +55,12 @@ const warnOnce = (message: string) => {
   console.warn(`[film-strip] ${message}`);
 };
 
-function caption(name: string, position: number) {
+/** The words in a filename, or nothing if it is a camera or date stamp. */
+function describe(name: string) {
   const stem = name.replace(/\.[^.]+$/, "");
-  if (CAMERA_NAME.test(stem)) return `Photo ${position}`;
+  if (CAMERA_NAME.test(stem)) return undefined;
   const words = stem.replace(ORDER_PREFIX, "").replace(/[_-]+/g, " ").trim();
-  if (!words || CAMERA_NAME.test(words)) return `Photo ${position}`;
+  if (!words || CAMERA_NAME.test(words)) return undefined;
   return words[0].toUpperCase() + words.slice(1);
 }
 
@@ -86,9 +90,11 @@ export function loadFilmStrip(): Array<FilmStripPhoto> {
       const mb = (size / 1024 / 1024).toFixed(1);
       warnOnce(`${name} is ${mb} MB; guests download it whole, so shrink it`);
     }
+    const caption = describe(name);
     return {
       src: `/${FOLDER}/${encodeURIComponent(name)}`,
-      alt: caption(name, index + 1),
+      alt: caption ?? `Photo ${index + 1}`,
+      caption,
     };
   });
 }

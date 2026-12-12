@@ -163,7 +163,7 @@ const reelDuration = `${reel.length * 5}s`;
       data-photos={JSON.stringify(photos)}
     >
       <figure>
-        <img data-photo-image alt="" />
+        <img data-photo-image alt="" draggable="false" />
         <figcaption>
           <span data-photo-caption />
           <span class="photo-count" data-photo-count />
@@ -233,9 +233,8 @@ const reelDuration = `${reel.length * 5}s`;
   // The film strip and the expanded photo viewer, when there are photos.
   const film = dialog?.querySelector<HTMLElement>(".film");
   if (dialog && viewer && film) {
-    const photos: Array<{ src: string; alt: string }> = JSON.parse(
-      viewer.dataset.photos ?? "[]",
-    );
+    const photos: Array<{ src: string; alt: string; caption?: string }> =
+      JSON.parse(viewer.dataset.photos ?? "[]");
     const image = viewer.querySelector<HTMLImageElement>("[data-photo-image]")!;
     const caption = viewer.querySelector("[data-photo-caption]")!;
     const count = viewer.querySelector("[data-photo-count]")!;
@@ -246,7 +245,9 @@ const reelDuration = `${reel.length * 5}s`;
       const photo = photos[current];
       image.src = photo.src;
       image.alt = photo.alt;
-      caption.textContent = photo.alt;
+      // Only a filename that says something earns a caption; camera and
+      // date names leave just the count.
+      caption.textContent = photo.caption ?? "";
       count.textContent = `${current + 1} / ${photos.length}`;
     };
 
@@ -418,7 +419,8 @@ const reelDuration = `${reel.length * 5}s`;
     };
 
     viewer.addEventListener("click", (event) => {
-      if (event.target === viewer) closeViewer();
+      // The click that ends a swipe is not a tap on the backdrop.
+      if (event.target === viewer && !swiped) closeViewer();
     });
     viewer
       .querySelector("[data-photo-close]")!
@@ -429,17 +431,122 @@ const reelDuration = `${reel.length * 5}s`;
       closeViewer();
     });
 
+    // Moving to the next (1) or previous (-1) photo: the one showing slides
+    // off that way and the new one slides in from the other side. `from` is
+    // where a swipe has already dragged it to.
+    let sliding = false;
+    const step = async (direction: number, from = 0) => {
+      if (sliding) return;
+      if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        image.style.transform = "";
+        show(current + direction);
+        return;
+      }
+      sliding = true;
+      const off = -direction; // next photo: the current one leaves leftward
+      const out = image.animate(
+        [
+          { transform: `translateX(${from}px)` },
+          { transform: `translateX(${off * 60}vw)`, opacity: 0 },
+        ],
+        {
+          duration: 200,
+          easing: "cubic-bezier(0.4, 0, 1, 1)",
+          fill: "forwards",
+        },
+      );
+      await out.finished;
+      show(current + direction);
+      // As with the flight: don't slide an empty box in.
+      await ready(800);
+      image.style.transform = "";
+      out.cancel();
+      await image.animate(
+        [
+          { transform: `translateX(${-off * 30}vw)`, opacity: 0 },
+          { transform: "none", opacity: 1 },
+        ],
+        { duration: 260, easing: "cubic-bezier(0, 0, 0.2, 1)" },
+      ).finished;
+      sliding = false;
+    };
+
     for (const button of viewer.querySelectorAll<HTMLElement>(
       "[data-photo-step]",
     )) {
       button.addEventListener("click", () =>
-        show(current + Number(button.dataset.photoStep)),
+        step(Number(button.dataset.photoStep)),
       );
     }
     viewer.addEventListener("keydown", (event) => {
-      if (event.key === "ArrowLeft") show(current - 1);
-      if (event.key === "ArrowRight") show(current + 1);
+      if (event.key === "ArrowLeft") step(-1);
+      if (event.key === "ArrowRight") step(1);
     });
+
+    // Swiping, by touch or pen: the photo follows the finger sideways, then
+    // either carries on to the next photo or springs back. A swipe counts if
+    // it travels far enough or is flicked fast enough. Vertical drags are
+    // left alone, and a mouse has the buttons and arrow keys.
+    let swiped = false;
+    let swipe: {
+      id: number;
+      x: number;
+      y: number;
+      time: number;
+      dx: number;
+      sideways: boolean | null;
+    } | null = null;
+    viewer.addEventListener("pointerdown", (event) => {
+      if (event.pointerType === "mouse" || sliding) return;
+      if (viewer.hasAttribute("data-flying")) return;
+      if ((event.target as Element).closest("button")) return;
+      swiped = false;
+      swipe = {
+        id: event.pointerId,
+        x: event.clientX,
+        y: event.clientY,
+        time: event.timeStamp,
+        dx: 0,
+        sideways: null,
+      };
+    });
+    viewer.addEventListener("pointermove", (event) => {
+      if (!swipe || event.pointerId !== swipe.id) return;
+      const dx = event.clientX - swipe.x;
+      const dy = event.clientY - swipe.y;
+      if (swipe.sideways === null) {
+        if (Math.hypot(dx, dy) < 10) return;
+        swipe.sideways = Math.abs(dx) > Math.abs(dy);
+        if (swipe.sideways) {
+          swiped = true;
+          viewer.setPointerCapture(event.pointerId);
+        }
+      }
+      if (!swipe.sideways) return;
+      swipe.dx = dx;
+      image.style.transform = `translateX(${dx}px)`;
+    });
+    const endSwipe = (event: PointerEvent) => {
+      if (!swipe || event.pointerId !== swipe.id) return;
+      const { dx, sideways, time } = swipe;
+      swipe = null;
+      if (!sideways) return;
+      const speed = Math.abs(dx) / Math.max(event.timeStamp - time, 1);
+      const far = Math.abs(dx) > Math.min(90, innerWidth * 0.22);
+      const flicked = Math.abs(dx) > 30 && speed > 0.5;
+      if (event.type === "pointerup" && (far || flicked)) {
+        step(dx < 0 ? 1 : -1, dx);
+      } else {
+        image.style.transform = "";
+        image.animate(
+          [{ transform: `translateX(${dx}px)` }, { transform: "none" }],
+          { duration: 220, easing: "cubic-bezier(0, 0, 0.2, 1)" },
+        );
+      }
+      setTimeout(() => (swiped = false));
+    };
+    viewer.addEventListener("pointerup", endSwipe);
+    viewer.addEventListener("pointercancel", endSwipe);
   }
 </script>
 
@@ -866,6 +973,8 @@ const reelDuration = `${reel.length * 5}s`;
   .photo-viewer[open] {
     display: grid;
     place-items: center;
+    /* One-finger drags are swipes (see the script); pinching still zooms. */
+    touch-action: pinch-zoom;
   }
   .photo-viewer::backdrop {
     background: rgba(12, 7, 4, 0.88);
