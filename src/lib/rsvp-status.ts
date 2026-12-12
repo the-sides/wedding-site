@@ -1,7 +1,7 @@
-import { NOTICE_ONLY } from "../../site.config";
+import { NOTICE_ONLY, RSVPS_OPEN as RSVPS_SWITCH } from "../../site.config";
 
-/** The root site.config.ts switch controls both the site and submissions. */
-export const RSVPS_OPEN = !NOTICE_ONLY;
+/** Replies are taken only on the full site, and only when switched on. */
+export const RSVPS_OPEN = RSVPS_SWITCH && !NOTICE_ONLY;
 export const RSVP_CLOSED_HEADING_LINES = [
   "Awkward...",
   "RSVPs are",

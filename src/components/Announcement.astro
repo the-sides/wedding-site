@@ -1,0 +1,976 @@
+---
+// The wording lives in src/announcement.md: the short fields in its
+// frontmatter, the letter itself as plain Markdown paragraphs.
+import {
+  frontmatter as announcement,
+  Content as Letter,
+} from "@/announcement.md";
+import { loadFilmStrip } from "@/lib/film-strip";
+
+// The announcement, in three parts:
+//   1. a 60px banner at the very top of the page, above the nav, that reopens
+//      the announcement once it has been closed;
+//   2. the announcement itself, a modal <dialog> with the letter on the left
+//      and a film strip of photos drifting upward on the right;
+//   3. a second <dialog> that a photo expands into when it is clicked.
+//
+// Both are native <dialog>s opened with showModal(), so the browser handles
+// focus trapping, Escape, and returning focus to the button that opened them.
+// The photo viewer stacks above the announcement in the top layer, which is
+// why Escape closes the photo first and the announcement second.
+
+// Every image in public/film-strip/. With none, the letter goes full width
+// and there is no strip or photo viewer at all.
+const photos = loadFilmStrip();
+
+// One reel must be taller than the strip, or a short set leaves bare film
+// below the last photo before the loop comes round. About 18 frames covers
+// the tallest phone, so a short set repeats until a reel has at least that.
+const MIN_FRAMES = 18;
+const reel = Array.from(
+  { length: photos.length ? Math.ceil(MIN_FRAMES / photos.length) : 0 },
+  () => photos.map((photo, index) => ({ photo, index })),
+).flat();
+// Each frame gets roughly five seconds on screen as the strip drifts past.
+const reelDuration = `${reel.length * 5}s`;
+---
+
+<aside class="announcement-banner" aria-label="Announcement">
+  <button type="button" data-announcement-open>
+    <span class="banner-action">
+      {announcement.banner}
+      <span aria-hidden="true">&rarr;</span>
+    </span>
+  </button>
+</aside>
+
+<dialog
+  class="announcement"
+  data-announcement
+  data-announcement-id={announcement.id}
+  aria-labelledby="announcement-title"
+>
+  <button
+    type="button"
+    class="announcement-close"
+    data-announcement-close
+    aria-label="Close announcement"
+  >
+    <svg viewBox="0 0 24 24" aria-hidden="true"
+      ><path d="M6 6l12 12M18 6L6 18"></path></svg
+    >
+  </button>
+
+  {
+    /* Focus starts on the letter rather than the close button: arrow keys
+       then scroll it, and no focus ring sits on the X when it opens. */
+  }
+  <article class="letter" tabindex="-1" autofocus>
+    <p class="letter-eyebrow">{announcement.eyebrow}</p>
+    <h2 id="announcement-title" class="letter-title">{announcement.title}</h2>
+    <hr />
+    <Letter />
+    <button type="button" class="letter-dismiss" data-announcement-close>
+      {announcement.dismiss}
+    </button>
+  </article>
+
+  {
+    photos.length > 0 && (
+      <div class="film" style={`--reel-duration: ${reelDuration}`}>
+        <div class="film-strip">
+          <div class="film-track">
+            {
+              // Two identical reels end to end: the track slides up by exactly
+              // one reel and then snaps back, which looks like an endless loop.
+              // Only the first pass through the photos is announced and in the
+              // tab order; every repeat is hidden from both, but takes clicks.
+              [false, true].map((copy) => (
+                <ul class="film-reel" aria-hidden={copy ? "true" : undefined}>
+                  {reel.map(({ photo, index }, position) => {
+                    const repeat = copy || position >= photos.length;
+                    return (
+                      <li aria-hidden={repeat && !copy ? "true" : undefined}>
+                        <button
+                          type="button"
+                          class="film-frame"
+                          data-photo-index={index}
+                          tabindex={repeat ? -1 : undefined}
+                          aria-label={
+                            repeat ? undefined : `View photo: ${photo.alt}`
+                          }
+                        >
+                          <img
+                            src={photo.src}
+                            alt=""
+                            loading="lazy"
+                            decoding="async"
+                          />
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              ))
+            }
+          </div>
+        </div>
+      </div>
+    )
+  }
+</dialog>
+
+{
+  /*
+    Inline, so it runs the moment the parser reaches it: before the page
+    below has been parsed, let alone painted. The first paint already shows
+    the announcement, with no glimpse of the site first. A bundled script
+    would only run once the whole page had been parsed.
+  */
+}
+<script is:inline>
+  (() => {
+    const dialog = document.querySelector("[data-announcement]");
+    if (!dialog) return;
+    // Storage can be missing or throw (private windows, blocked site data).
+    // Then the announcement simply opens on every visit.
+    const key = "announcement-seen:" + dialog.dataset.announcementId;
+    let seen = false;
+    try {
+      seen = localStorage.getItem(key) === "1";
+    } catch {}
+    dialog.addEventListener("close", () => {
+      try {
+        localStorage.setItem(key, "1");
+      } catch {}
+    });
+    if (seen) return;
+    // Arriving, it is simply there; the fade is for reopening from the banner.
+    dialog.setAttribute("data-instant", "");
+    dialog.showModal();
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => dialog.removeAttribute("data-instant")),
+    );
+  })();
+</script>
+
+{
+  photos.length > 0 && (
+    <dialog
+      class="photo-viewer"
+      data-photo-viewer
+      aria-label="Photo"
+      data-photos={JSON.stringify(photos)}
+    >
+      <figure>
+        <img data-photo-image alt="" />
+        <figcaption>
+          <span data-photo-caption />
+          <span class="photo-count" data-photo-count />
+        </figcaption>
+      </figure>
+      <button
+        type="button"
+        class="photo-nav photo-prev"
+        data-photo-step="-1"
+        aria-label="Previous photo"
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M15 5l-7 7 7 7" />
+        </svg>
+      </button>
+      <button
+        type="button"
+        class="photo-nav photo-next"
+        data-photo-step="1"
+        aria-label="Next photo"
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M9 5l7 7-7 7" />
+        </svg>
+      </button>
+      <button
+        type="button"
+        class="announcement-close photo-close"
+        data-photo-close
+        aria-label="Close photo"
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M6 6l12 12M18 6L6 18" />
+        </svg>
+      </button>
+    </dialog>
+  )
+}
+
+<script>
+  const dialog = document.querySelector<HTMLDialogElement>(
+    "[data-announcement]",
+  );
+  const viewer = document.querySelector<HTMLDialogElement>(
+    "[data-photo-viewer]",
+  );
+
+  // Opening on arrival, and remembering a dismissal, happen in the inline
+  // script right after the dialog; this only wires up the buttons.
+  if (dialog) {
+    for (const button of document.querySelectorAll(
+      "[data-announcement-open]",
+    )) {
+      button.addEventListener("click", () => dialog.showModal());
+    }
+    for (const button of dialog.querySelectorAll("[data-announcement-close]")) {
+      button.addEventListener("click", () => dialog.close());
+    }
+
+    // A click that lands on the <dialog> element itself, not on anything
+    // inside it, is a click on the backdrop.
+    dialog.addEventListener("click", (event) => {
+      if (event.target === dialog) dialog.close();
+    });
+  }
+
+  // The film strip and the expanded photo viewer, when there are photos.
+  const film = dialog?.querySelector<HTMLElement>(".film");
+  if (dialog && viewer && film) {
+    const photos: Array<{ src: string; alt: string }> = JSON.parse(
+      viewer.dataset.photos ?? "[]",
+    );
+    const image = viewer.querySelector<HTMLImageElement>("[data-photo-image]")!;
+    const caption = viewer.querySelector("[data-photo-caption]")!;
+    const count = viewer.querySelector("[data-photo-count]")!;
+    let current = 0;
+
+    const show = (index: number) => {
+      current = (index + photos.length) % photos.length;
+      const photo = photos[current];
+      image.src = photo.src;
+      image.alt = photo.alt;
+      caption.textContent = photo.alt;
+      count.textContent = `${current + 1} / ${photos.length}`;
+    };
+
+    // Start fetching the large copy as soon as a guest aims at a frame, so
+    // it is usually ready by the time the click lands.
+    const preload = (index: number) => {
+      const photo = photos[index];
+      if (photo) new Image().src = photo.src;
+    };
+    film.addEventListener("pointerover", (event) => {
+      const frame = (event.target as Element).closest<HTMLElement>(
+        "[data-photo-index]",
+      );
+      if (frame) preload(Number(frame.dataset.photoIndex));
+    });
+
+    // The flight between a frame and the large photo is a view transition:
+    // the browser snapshots the frame (tilt, crop and all), then morphs that
+    // snapshot into the large photo's box. Only one element may carry the
+    // name at a time, so it moves from one to the other inside the update.
+    const FLIGHT = "announcement-photo";
+    const canFly = () =>
+      "startViewTransition" in document &&
+      !matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    const fly = async (
+      from: HTMLElement,
+      to: HTMLElement,
+      update: () => void,
+    ) => {
+      // The viewer's own fade would double up with the flight, so it is
+      // switched off while the browser runs its own cross-fade instead.
+      viewer.toggleAttribute("data-flying", true);
+      from.style.viewTransitionName = FLIGHT;
+      const transition = document.startViewTransition(() => {
+        from.style.viewTransitionName = "";
+        to.style.viewTransitionName = FLIGHT;
+        update();
+      });
+      await transition.finished.catch(() => {});
+      to.style.viewTransitionName = "";
+      viewer.toggleAttribute("data-flying", false);
+    };
+
+    // The snapshot of the large photo is taken right after it is shown, so
+    // it must have decoded by then or it would fly in as an empty box. Wait
+    // a little for it; past that, open without the flight.
+    const ready = (timeout: number) =>
+      Promise.race([
+        image.decode().then(
+          () => true,
+          () => false,
+        ),
+        new Promise<boolean>((resolve) => setTimeout(resolve, timeout, false)),
+      ]);
+
+    // Scrolling or dragging the strip winds the reel by hand: the wheel or a
+    // finger moves the photos by the same distance, and a flick glides on and
+    // eases out. It turns the drift's own clock rather than scrolling a box,
+    // so the reel still loops forever and carries on drifting afterwards.
+    const track = film.querySelector<HTMLElement>(".film-track")!;
+    const wind = (pixels: number) => {
+      // Absent when the drift is off for reduced motion; the strip scrolls
+      // natively then.
+      const reel = track.getAnimations()[0];
+      const duration = Number(reel?.effect?.getTiming().duration);
+      if (!reel || !duration) return false;
+      // The loop is one reel long, which is half the track.
+      const time =
+        Number(reel.currentTime ?? 0) +
+        (pixels * duration * 2) / track.offsetHeight;
+      reel.currentTime = ((time % duration) + duration) % duration;
+      return true;
+    };
+
+    film.addEventListener(
+      "wheel",
+      (event) => {
+        if (wind(event.deltaMode === 1 ? event.deltaY * 16 : event.deltaY))
+          event.preventDefault();
+      },
+      { passive: false },
+    );
+
+    // Touch and pen only: a mouse already has the wheel, and dragging with it
+    // would fight the click that opens a photo.
+    let dragged = false;
+    let glide = 0;
+    let finger: { id: number; y: number; time: number; speed: number } | null =
+      null;
+    film.addEventListener("pointerdown", (event) => {
+      if (event.pointerType === "mouse") return;
+      cancelAnimationFrame(glide);
+      dragged = false;
+      finger = {
+        id: event.pointerId,
+        y: event.clientY,
+        time: event.timeStamp,
+        speed: 0,
+      };
+    });
+    film.addEventListener("pointermove", (event) => {
+      if (!finger || event.pointerId !== finger.id) return;
+      const moved = finger.y - event.clientY;
+      if (!dragged && Math.abs(moved) < 6) return;
+      if (!dragged) {
+        dragged = true;
+        film.setPointerCapture(event.pointerId);
+      }
+      const elapsed = Math.max(event.timeStamp - finger.time, 1);
+      finger.speed = moved / elapsed;
+      finger.y = event.clientY;
+      finger.time = event.timeStamp;
+      wind(moved);
+    });
+    const release = (event: PointerEvent) => {
+      if (!finger || event.pointerId !== finger.id) return;
+      let speed = finger.speed;
+      let last = performance.now();
+      finger = null;
+      if (!dragged) return;
+      const step = (now: number) => {
+        const elapsed = now - last;
+        last = now;
+        wind(speed * elapsed);
+        speed *= Math.pow(0.95, elapsed / 16);
+        if (Math.abs(speed) > 0.02) glide = requestAnimationFrame(step);
+      };
+      glide = requestAnimationFrame(step);
+      // The click that follows a drag is not a tap on a photo.
+      setTimeout(() => (dragged = false));
+    };
+    film.addEventListener("pointerup", release);
+    film.addEventListener("pointercancel", release);
+
+    film.addEventListener("click", async (event) => {
+      const frame = (event.target as Element).closest<HTMLElement>(
+        "[data-photo-index]",
+      );
+      if (!frame || viewer.open || dragged) return;
+      show(Number(frame.dataset.photoIndex));
+      if (canFly() && (await ready(1500))) {
+        await fly(frame, image, () => viewer.showModal());
+      } else {
+        viewer.showModal();
+      }
+    });
+
+    // On the way out, land back on the frame for whichever photo is showing,
+    // if a copy of it is in view right now. The strip has drifted on since,
+    // and the copy it left from may have scrolled off.
+    const frameInView = () => {
+      const bounds = film.getBoundingClientRect();
+      return [
+        ...film.querySelectorAll<HTMLElement>(
+          `[data-photo-index="${current}"]`,
+        ),
+      ].find((frame) => {
+        const box = frame.getBoundingClientRect();
+        const middle = box.top + box.height / 2;
+        return middle > bounds.top && middle < bounds.bottom;
+      });
+    };
+    const closeViewer = () => {
+      if (!viewer.open) return;
+      const frame = canFly() ? frameInView() : undefined;
+      if (frame) fly(image, frame, () => viewer.close());
+      else viewer.close();
+    };
+
+    viewer.addEventListener("click", (event) => {
+      if (event.target === viewer) closeViewer();
+    });
+    viewer
+      .querySelector("[data-photo-close]")!
+      .addEventListener("click", closeViewer);
+    // Escape too, rather than the browser's instant close.
+    viewer.addEventListener("cancel", (event) => {
+      event.preventDefault();
+      closeViewer();
+    });
+
+    for (const button of viewer.querySelectorAll<HTMLElement>(
+      "[data-photo-step]",
+    )) {
+      button.addEventListener("click", () =>
+        show(current + Number(button.dataset.photoStep)),
+      );
+    }
+    viewer.addEventListener("keydown", (event) => {
+      if (event.key === "ArrowLeft") show(current - 1);
+      if (event.key === "ArrowRight") show(current + 1);
+    });
+  }
+</script>
+
+<style>
+  /* Palette and type, matching the rest of the site. */
+  .announcement-banner,
+  .announcement,
+  .photo-viewer {
+    --ink: #221812;
+    --paper: #fff8ee;
+    --linen: #f4eadc;
+    --gold: #9b6e38;
+    --gold-light: #d7b46a;
+    --muted: #6f5a45;
+    --film: #17100b;
+    --sans: "Avenir Next", "Gill Sans", sans-serif;
+    --serif: "Bodoni 72", "Didot", "Baskerville", serif;
+  }
+
+  /* 1. The banner ------------------------------------------------------- */
+
+  .announcement-banner {
+    position: relative;
+    z-index: 20;
+    height: 60px;
+    background: var(--ink);
+    color: var(--linen);
+  }
+  .announcement-banner button {
+    display: flex;
+    width: 100%;
+    height: 100%;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem 1.25rem;
+    padding: 0 1.25rem;
+    font-family: var(--sans);
+    font-size: 0.75rem;
+    letter-spacing: 0.22em;
+    text-transform: uppercase;
+    cursor: pointer;
+  }
+  .banner-action {
+    display: inline-flex;
+    gap: 0.6rem;
+    color: var(--gold-light);
+    text-decoration: underline;
+    text-decoration-color: transparent;
+    text-underline-offset: 6px;
+    transition: text-decoration-color 0.2s;
+  }
+  .announcement-banner button:hover .banner-action,
+  .announcement-banner button:focus-visible .banner-action {
+    text-decoration-color: currentColor;
+  }
+  .announcement-banner button:focus-visible {
+    outline: 2px solid var(--gold-light);
+    outline-offset: -4px;
+  }
+
+  /* 2. The announcement ------------------------------------------------- */
+
+  /* Keep the page underneath from scrolling while either dialog is open. */
+  :global(html:has(dialog[open])) {
+    overflow: hidden;
+  }
+
+  .announcement,
+  .photo-viewer {
+    /* Tailwind's preflight zeroes every margin, which undoes the browser's
+       own centring of a modal dialog. */
+    margin: auto;
+    border: 0;
+    padding: 0;
+    opacity: 0;
+    transition:
+      opacity 0.35s ease,
+      transform 0.35s ease,
+      overlay 0.35s allow-discrete,
+      display 0.35s allow-discrete;
+  }
+  .announcement[open],
+  .photo-viewer[open] {
+    opacity: 1;
+  }
+  @starting-style {
+    .announcement[open],
+    .photo-viewer[open] {
+      opacity: 0;
+    }
+  }
+  .announcement::backdrop,
+  .photo-viewer::backdrop {
+    opacity: 0;
+    transition:
+      opacity 0.35s ease,
+      overlay 0.35s allow-discrete,
+      display 0.35s allow-discrete;
+  }
+  .announcement[open]::backdrop,
+  .photo-viewer[open]::backdrop {
+    opacity: 1;
+  }
+  @starting-style {
+    .announcement[open]::backdrop,
+    .photo-viewer[open]::backdrop {
+      opacity: 0;
+    }
+  }
+
+  .announcement {
+    width: min(68rem, 100vw - 3rem);
+    height: min(46rem, 100svh - 3rem);
+    max-width: none;
+    max-height: none;
+    overflow: hidden;
+    background: var(--paper);
+    color: var(--ink);
+    box-shadow: 0 40px 120px rgba(12, 7, 4, 0.45);
+    transform: translateY(1rem);
+  }
+  .announcement[open] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 17rem;
+    transform: none;
+  }
+  /* An empty public/film-strip/ leaves the letter on its own. */
+  .announcement[open]:not(:has(.film)) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  @starting-style {
+    .announcement[open] {
+      transform: translateY(1rem);
+    }
+  }
+  .announcement[data-instant],
+  .announcement[data-instant]::backdrop {
+    transition: none;
+  }
+  .announcement::backdrop {
+    background: rgba(21, 13, 8, 0.7);
+    backdrop-filter: blur(3px);
+  }
+
+  .announcement-close {
+    position: absolute;
+    top: 1rem;
+    right: 1rem;
+    z-index: 2;
+    display: grid;
+    width: 2.5rem;
+    height: 2.5rem;
+    place-items: center;
+    border-radius: 999px;
+    background: rgba(255, 248, 238, 0.92);
+    color: var(--ink);
+    box-shadow: 0 4px 18px rgba(12, 7, 4, 0.25);
+    cursor: pointer;
+    transition: background 0.2s;
+  }
+  .announcement-close:hover {
+    background: var(--paper);
+  }
+  .announcement-close svg,
+  .photo-nav svg {
+    width: 1.1rem;
+    height: 1.1rem;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  /* The letter: the only part that scrolls. */
+  .letter {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 3.5rem clamp(1.5rem, 5vw, 4rem) 3rem;
+    font-family: var(--sans);
+    font-size: 1rem;
+    line-height: 1.75;
+    color: var(--muted);
+  }
+  .letter > :global(*) {
+    max-width: 36rem;
+  }
+  .letter-eyebrow {
+    font-size: 0.75rem;
+    letter-spacing: 0.26em;
+    text-transform: uppercase;
+    color: var(--gold);
+  }
+  .letter-title {
+    margin-top: 0.5rem;
+    font-family: var(--serif);
+    font-size: clamp(2.5rem, 5vw, 3.75rem);
+    line-height: 0.95;
+    color: var(--ink);
+    text-wrap: balance;
+  }
+  .letter hr {
+    width: 3rem;
+    margin: 1.75rem 0;
+    border: 0;
+    border-top: 1px solid var(--gold);
+  }
+  .letter :global(p + p) {
+    margin-top: 1.1rem;
+  }
+  .letter :global(strong) {
+    color: var(--ink);
+  }
+  .letter :global(a) {
+    color: var(--gold);
+    text-decoration: underline;
+    text-underline-offset: 4px;
+  }
+  .letter-dismiss {
+    margin-top: 2.25rem;
+    padding: 0.9rem 1.5rem;
+    background: var(--ink);
+    color: var(--linen);
+    font-size: 0.75rem;
+    letter-spacing: 0.22em;
+    text-transform: uppercase;
+    cursor: pointer;
+    transition: background 0.2s;
+  }
+  .letter-dismiss:hover {
+    background: var(--gold);
+  }
+  .letter:focus {
+    outline: none;
+  }
+  .announcement :focus-visible:not(.letter),
+  .photo-viewer :focus-visible {
+    outline: 2px solid var(--gold);
+    outline-offset: 3px;
+  }
+
+  /* The film strip: a tilted strip of film drifting up. It sits straight on
+     the letter's paper, with no panel of its own. Its sizes are variables so
+     phones can shrink it without laying it out again. */
+  .film {
+    --strip-width: 11.5rem;
+    --strip-pad: 2rem;
+    --frame-gap: 0.9rem;
+    --hole-width: 0.55rem;
+    --hole-inset: 0.72rem;
+    --hole-length: 0.55rem;
+    --hole-gap: 0.85rem;
+    position: relative;
+    overflow: hidden;
+    /* Drags here wind the reel (see the script), not the page. */
+    touch-action: none;
+  }
+  .film-strip {
+    position: absolute;
+    /* Taller than the panel so the tilt never shows the strip's ends. */
+    top: -15%;
+    bottom: -15%;
+    left: 50%;
+    width: var(--strip-width);
+    overflow: hidden;
+    background: var(--film);
+    box-shadow: 0 18px 50px rgba(54, 38, 22, 0.28);
+    transform: translateX(-50%) rotate(5deg);
+  }
+  .film-track {
+    animation: reel-up var(--reel-duration) linear infinite;
+  }
+  .film-reel {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    /* Half the gap on each end, so the seam between the two reels is the
+       same width as the gap between any two frames. */
+    gap: var(--frame-gap);
+    padding: calc(var(--frame-gap) / 2) var(--strip-pad);
+  }
+  /* Sprocket holes down both edges. They belong to each reel, not the
+     track, so the two reels match exactly and the loop has no visible seam. */
+  .film-reel::before,
+  .film-reel::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: var(--hole-width);
+    background: repeating-linear-gradient(
+      to bottom,
+      transparent 0 calc(var(--hole-gap) / 2),
+      rgba(244, 234, 220, 0.82) calc(var(--hole-gap) / 2)
+        calc(var(--hole-gap) / 2 + var(--hole-length)),
+      transparent calc(var(--hole-gap) / 2 + var(--hole-length))
+        calc(var(--hole-gap) + var(--hole-length))
+    );
+  }
+  .film-reel::before {
+    left: var(--hole-inset);
+  }
+  .film-reel::after {
+    right: var(--hole-inset);
+  }
+  .film-frame {
+    display: block;
+    width: 100%;
+    aspect-ratio: 4 / 5;
+    overflow: hidden;
+    background: #2a1e15;
+    cursor: zoom-in;
+  }
+  .film-frame img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    filter: sepia(0.18) saturate(0.9);
+    transition:
+      filter 0.25s,
+      transform 0.4s ease;
+  }
+  .film-frame:hover img,
+  .film-frame:focus-visible img {
+    filter: none;
+    transform: scale(1.05);
+  }
+
+  /* Hold still while a mouse is aiming at a photo, or while the keyboard is
+     on one. Not for touch, where :hover sticks after a tap and would leave
+     the strip frozen; and not while a photo is open, which the strip keeps
+     drifting behind. */
+  @media (hover: hover) {
+    .film:hover .film-track {
+      animation-play-state: paused;
+    }
+  }
+  .film:has(:focus-visible) .film-track {
+    animation-play-state: paused;
+  }
+
+  @keyframes reel-up {
+    to {
+      transform: translateY(-50%);
+    }
+  }
+
+  /* Phones: the letter fills the screen and a narrower strip floats over its
+     right edge, covering some of the text as it drifts past. Only the strip
+     itself takes touches, so the letter still scrolls everywhere else. */
+  @media (max-width: 47.99rem) {
+    .announcement {
+      width: 100vw;
+      height: 100svh;
+    }
+    .announcement[open] {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .film {
+      position: absolute;
+      top: 0;
+      right: 0;
+      bottom: 0;
+      width: 6.75rem;
+      overflow: visible;
+      pointer-events: none;
+      --strip-width: 6.25rem;
+      --strip-pad: 1.2rem;
+      --frame-gap: 0.55rem;
+      --hole-width: 0.34rem;
+      --hole-inset: 0.43rem;
+      --hole-length: 0.36rem;
+      --hole-gap: 0.5rem;
+    }
+    .film-strip {
+      pointer-events: auto;
+    }
+    .letter {
+      /* Clear of the strip down to 80% of the screen; only the bottom fifth,
+         where the 5° tilt carries the strip furthest left, overlaps the text.
+         The strip's left edge at height y sits this far from the right:
+           half the panel (3.375rem)
+           + half the strip, widened by the tilt (3.125rem / cos 5°)
+           + how far the tilt has leaned it at y (y - 50%) × tan 5°,
+         taken at y = 80% of the 100svh dialog. Keep in step with .film's
+         width, --strip-width and the strip's rotate() above. */
+      padding: 4rem calc(3.375rem + 3.125rem / cos(5deg) + 30svh * tan(5deg))
+        2.5rem 1.5rem;
+    }
+  }
+
+  /* No drifting for guests who have asked for less motion: the strip holds
+     still and can be scrolled by hand instead. */
+  @media (prefers-reduced-motion: reduce) {
+    .film {
+      touch-action: auto;
+    }
+    .film-track {
+      animation: none;
+    }
+    .film-strip {
+      overflow: auto;
+    }
+    .film-reel[aria-hidden],
+    .film-reel li[aria-hidden] {
+      display: none;
+    }
+    .announcement,
+    .announcement[open] {
+      transform: none;
+    }
+  }
+
+  /* 3. The expanded photo ----------------------------------------------- */
+
+  .photo-viewer {
+    width: 100vw;
+    height: 100svh;
+    max-width: none;
+    max-height: none;
+    background: transparent;
+    color: var(--linen);
+  }
+  .photo-viewer[open] {
+    display: grid;
+    place-items: center;
+  }
+  .photo-viewer::backdrop {
+    background: rgba(12, 7, 4, 0.88);
+  }
+  .photo-viewer figure {
+    display: flex;
+    max-width: min(70rem, 100vw - 8rem);
+    flex-direction: column;
+    gap: 0.9rem;
+    pointer-events: none;
+  }
+  .photo-viewer img {
+    max-height: calc(100svh - 9rem);
+    width: auto;
+    max-width: 100%;
+    object-fit: contain;
+    background: var(--film);
+    box-shadow: 0 30px 90px rgba(0, 0, 0, 0.6);
+    pointer-events: auto;
+  }
+  .photo-viewer figcaption {
+    display: flex;
+    justify-content: space-between;
+    gap: 1rem;
+    font-family: var(--sans);
+    font-size: 0.75rem;
+    letter-spacing: 0.2em;
+    text-transform: uppercase;
+    pointer-events: auto;
+  }
+  .photo-count {
+    color: var(--gold-light);
+  }
+  .photo-nav {
+    position: absolute;
+    top: 50%;
+    display: grid;
+    width: 3rem;
+    height: 3rem;
+    place-items: center;
+    border-radius: 999px;
+    background: rgba(255, 248, 238, 0.12);
+    color: var(--linen);
+    transform: translateY(-50%);
+    cursor: pointer;
+    transition: background 0.2s;
+  }
+  .photo-nav:hover {
+    background: rgba(255, 248, 238, 0.24);
+  }
+  .photo-prev {
+    left: 1.25rem;
+  }
+  .photo-next {
+    right: 1.25rem;
+  }
+  .photo-close {
+    top: 1.25rem;
+    right: 1.25rem;
+  }
+  @media (max-width: 47.99rem) {
+    .photo-viewer figure {
+      max-width: calc(100vw - 2rem);
+    }
+    .photo-nav {
+      top: auto;
+      bottom: 1.25rem;
+      transform: none;
+    }
+  }
+  /* 4. The flight between a frame and the large photo ------------------- */
+
+  /* While the browser runs the view transition it cross-fades the whole page,
+     backdrop included, so the viewer's own fade steps aside. */
+  .photo-viewer[data-flying],
+  .photo-viewer[data-flying]::backdrop {
+    transition: none;
+  }
+  /* A snapshot takes in everything an element paints outside its box, so
+     the photo's wide shadow would fly as a ghostly slab around it. It stays
+     off for the flight and eases in once the photo has landed. */
+  .photo-viewer img {
+    transition: box-shadow 0.3s ease;
+  }
+  .photo-viewer[data-flying] img {
+    box-shadow: none;
+  }
+  :global(::view-transition-group(announcement-photo)) {
+    animation-duration: 0.55s;
+    animation-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  /* Both snapshots fill the moving box and crop to it, so the 4:5 frame
+     opens out into the photo's own shape instead of stretching. */
+  :global(::view-transition-old(announcement-photo)),
+  :global(::view-transition-new(announcement-photo)) {
+    height: 100%;
+    object-fit: cover;
+    /* Unlike a real <img>, these pseudo-elements don't clip what cover spills
+       past their edges: without this the portrait frame overflows the
+       landscape box as a tall ghost. */
+    overflow: clip;
+    animation-duration: 0.55s;
+  }
+  :global(::view-transition-old(root)),
+  :global(::view-transition-new(root)) {
+    animation-duration: 0.4s;
+  }
+</style>

@@ -1,5 +1,7 @@
 ---
 import "@/styles/global.css";
+import Announcement from "@/components/Announcement.astro";
+import { ANNOUNCEMENT } from "../../site.config";
 
 interface Props {
   title?: string;
@@ -30,6 +32,7 @@ const imageUrl = Astro.site ? new URL(image, Astro.site).href : image;
     <meta name="generator" content={Astro.generator} />
   </head>
   <body class="dark">
+    {ANNOUNCEMENT && <Announcement />}
     <slot />
   </body>
 </html>
