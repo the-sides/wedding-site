@@ -5,7 +5,16 @@ only the cloth notice and compressed backdrop; it also closes the RSVP API.
 Middleware must intercept pages before rendering so hidden media, React, fonts,
 and Notion queries never load. Keep the notice page independent of the normal
 layout/global stylesheet. Set the flag to `false` and redeploy to restore the
-site and reopen replies.
+site. Replies stay closed until `RSVPS_OPEN` in the same file is also `true`.
+
+`ANNOUNCEMENT = true` opens the announcement in `src/announcement.md` as a
+modal over the full site on a guest's first `popUpVisits` visits (3 by
+default; a visit is a browser tab's session), with a 60px banner above the nav
+to reopen it any time. Visits are counted per announcement `id`, so change the
+`id` to start everyone's count again. Its film strip is every image in
+`public/film-strip/`, ordered and captioned by filename (rules in
+`src/lib/film-strip.ts`); export photos web-sized first, since they are
+served as-is.
 
 ## Development
 
